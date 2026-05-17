@@ -1,0 +1,8 @@
+*.pyc
+__pycache__/
+config.json
+.env
+*.egg-info/
+dist/
+build/
+.DS_Store

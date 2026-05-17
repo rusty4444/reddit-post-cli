@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+"""
+reddit-post — CLI tool to submit posts to Reddit via PRAW.
+
+Usage:
+    reddit-post text <subreddit> "<title>" "<body>" [--flair "<text>"] [--nsfw]
+    reddit-post link <subreddit> "<title>" "<url>" [--flair "<text>"] [--nsfw]
+    reddit-post setup                       # Interactive OAuth setup
+    reddit-post status                      # Check credentials and rate limits
+"""
+
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+from typing import Optional
+
+# ── Paths ──────────────────────────────────────────────────────────────
+CONFIG_DIR = Path.home() / ".reddit"
+CONFIG_PATH = CONFIG_DIR / "config.json"
+
+
+# ── Config helpers ─────────────────────────────────────────────────────
+def load_config() -> dict:
+    if not CONFIG_PATH.exists():
+        print(f"No config found at {CONFIG_PATH}")
+        print("Run: reddit-post setup")
+        sys.exit(1)
+    with open(CONFIG_PATH) as f:
+        return json.load(f)
+
+
+def save_config(data: dict):
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    CONFIG_PATH.write_text(json.dumps(data, indent=2) + "\n")
+    print(f"Config saved to {CONFIG_PATH}")
+
+
+# ── Reddit client ──────────────────────────────────────────────────────
+def get_reddit(config: dict):
+    import praw
+
+    return praw.Reddit(
+        client_id=config["client_id"],
+        client_secret=config["client_secret"],
+        username=config["username"],
+        password=config["password"],
+        user_agent=config.get("user_agent", f"reddit-post/1.0 by {config['username']}"),
+    )
+
+
+# ── Commands ───────────────────────────────────────────────────────────
+def cmd_setup():
+    """Interactive setup: walk user through Reddit app creation and save creds."""
+    print("=== Reddit Post Setup ===\n")
+    print("1. Go to https://www.reddit.com/prefs/apps")
+    print("2. Click 'create another app' at the bottom")
+    print("3. Choose 'script' (personal use script)")
+    print("4. Fill in name, description, about url")
+    print("5. Redirect uri: http://localhost:8080")
+    print("6. Click 'create app'\n")
+
+    client_id = input("Enter your client_id (the string under 'personal use script'): ").strip()
+    client_secret = input("Enter your client_secret (the 'secret' value): ").strip()
+    username = input("Enter your Reddit username: ").strip()
+    password = input("Enter your Reddit password: ").strip()
+
+    if not all([client_id, client_secret, username, password]):
+        print("All fields are required.")
+        sys.exit(1)
+
+    config = {
+        "client_id": client_id,
+        "client_secret": client_secret,
+        "username": username,
+        "password": password,
+        "user_agent": f"reddit-post/1.0 by {username}",
+    }
+
+    # Test the connection
+    print("\nTesting credentials...")
+    try:
+        reddit = get_reddit(config)
+        me = reddit.user.me()
+        print(f"Authenticated as u/{me.name} ✅")
+    except Exception as e:
+        print(f"Authentication failed: {e}")
+        print("Config was not saved. Check your credentials and try again.")
+        sys.exit(1)
+
+    save_config(config)
+    print("Setup complete!")
+
+
+def cmd_status():
+    """Check credentials and show account info."""
+    config = load_config()
+    reddit = get_reddit(config)
+    me = reddit.user.me()
+    print(f"Authenticated as: u/{me.name}")
+    print(f"Account created: {me.created_utc}")
+    print(f"Link karma: {me.link_karma}")
+    print(f"Comment karma: {me.comment_karma}")
+    print(f"Config: {CONFIG_PATH}")
+    # Rate limit info from PRAW
+    limits = reddit.auth.limits
+    print(f"Rate limit remaining: {limits.get('remaining', '?')}")
+    print(f"Rate limit reset: {limits.get('reset_timestamp', '?')}")
+
+
+def cmd_text(args: argparse.Namespace):
+    """Submit a text/self post."""
+    config = load_config()
+    reddit = get_reddit(config)
+
+    submission = reddit.subreddit(args.subreddit).submit(
+        title=args.title,
+        selftext=args.body,
+        flair_id=None,
+        flair_text=args.flair,
+        nsfw=args.nsfw,
+    )
+    print(f"Posted to r/{args.subreddit}")
+    print(f"Title: {args.title}")
+    print(f"URL: https://reddit.com{submission.permalink}")
+
+
+def cmd_link(args: argparse.Namespace):
+    """Submit a link post."""
+    config = load_config()
+    reddit = get_reddit(config)
+
+    submission = reddit.subreddit(args.subreddit).submit(
+        title=args.title,
+        url=args.url,
+        flair_id=None,
+        flair_text=args.flair,
+        nsfw=args.nsfw,
+    )
+    print(f"Posted to r/{args.subreddit}")
+    print(f"Title: {args.title}")
+    print(f"URL: https://reddit.com{submission.permalink}")
+
+
+# ── CLI entry point ────────────────────────────────────────────────────
+def main():
+    parser = argparse.ArgumentParser(
+        description="Submit posts to Reddit from the command line."
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    # setup
+    sub.add_parser("setup", help="Interactive OAuth credential setup")
+
+    # status
+    sub.add_parser("status", help="Check credentials and account info")
+
+    # text post
+    text_p = sub.add_parser("text", help="Submit a text/self post")
+    text_p.add_argument("subreddit", help="Subreddit name (without r/)")
+    text_p.add_argument("title", help="Post title")
+    text_p.add_argument("body", help="Post body text")
+    text_p.add_argument("--flair", help="Flair text to apply")
+    text_p.add_argument("--nsfw", action="store_true", help="Mark as NSFW")
+
+    # link post
+    link_p = sub.add_parser("link", help="Submit a link post")
+    link_p.add_argument("subreddit", help="Subreddit name (without r/)")
+    link_p.add_argument("title", help="Post title")
+    link_p.add_argument("url", help="URL to share")
+    link_p.add_argument("--flair", help="Flair text to apply")
+    link_p.add_argument("--nsfw", action="store_true", help="Mark as NSFW")
+
+    args = parser.parse_args()
+
+    commands = {
+        "setup": cmd_setup,
+        "status": cmd_status,
+        "text": cmd_text,
+        "link": cmd_link,
+    }
+    commands[args.command](args)
+
+
+if __name__ == "__main__":
+    main()
