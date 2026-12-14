@@ -39,14 +39,16 @@ Run the interactive setup to configure your Reddit API credentials:
 reddit-post setup
 ```
 
-This will walk you through creating a Reddit app and test the connection before saving credentials to `~/.reddit/config.json`.
+This will walk you through creating a Reddit app and test the connection before saving credentials to `~/.reddit/config.json` (readable by your user only).
 
 ### Manual config
 
 Alternatively, copy and fill in the example config:
 
 ```bash
+mkdir -p -m 700 ~/.reddit
 cp config.example.json ~/.reddit/config.json
+chmod 600 ~/.reddit/config.json
 $EDITOR ~/.reddit/config.json
 ```
 
@@ -118,7 +120,7 @@ Post the article at https://example.com to r/programming
 
 ### What agents can't do via this tool
 
-- **Edit posts** — Reddit's API doesn't expose post editing. Edits require the web UI.
+- **Edit posts** — this tool only submits new posts; edit them on Reddit itself.
 - **Comment or reply** — This tool is for post submission only, not thread interaction.
 - **Bypass subreddit rules** — Agents should check subreddit rules before posting (subreddit-specific title formats, karma minimums, etc.).
 
@@ -127,13 +129,13 @@ Post the article at https://example.com to r/programming
 - The tool exits non-zero on failure; agents should check `exit_code`.
 - Credentials live at `~/.reddit/config.json` — this is a sensitive file and should not be read into LLM context.
 - PRAW handles rate limiting internally; no special backoff logic needed from the agent.
-- The `--flair` and `--nsfw` flags are optional but required by some subreddits.
+- The `--flair` and `--nsfw` flags are optional but required by some subreddits. `--flair` must match the text of one of the subreddit's user-selectable post flairs; if it doesn't, the tool lists the available ones and exits non-zero.
 
 ## Reddit API rate limits
 
 Free script apps get 100 requests per minute via OAuth. More than enough for
 sporadic posting. See https://old.reddit.com/dev/api for details.
 
-## License
+## Licence
 
 MIT

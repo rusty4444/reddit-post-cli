@@ -10,6 +10,7 @@ Usage:
 """
 
 import argparse
+import getpass
 import json
 import os
 import sys
@@ -32,8 +33,13 @@ def load_config() -> dict:
 
 
 def save_config(data: dict):
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    CONFIG_PATH.write_text(json.dumps(data, indent=2) + "\n")
+    # The file holds a plain-text password and client secret, so keep it
+    # readable by the owner only, whatever the umask.
+    CONFIG_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd = os.open(CONFIG_PATH, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(json.dumps(data, indent=2) + "\n")
+    os.chmod(CONFIG_PATH, 0o600)
     print(f"Config saved to {CONFIG_PATH}")
 
 
@@ -51,7 +57,25 @@ def get_reddit(config: dict):
 
 
 # ── Commands ───────────────────────────────────────────────────────────
-def cmd_setup():
+def resolve_flair(subreddit, flair_text: Optional[str]) -> Optional[str]:
+    """Return the id of the user-selectable link flair whose text matches.
+
+    Reddit ignores flair_text unless a flair_id is also sent, so look the
+    template up by its text (case-insensitive).
+    """
+    if not flair_text:
+        return None
+    wanted = flair_text.strip().casefold()
+    templates = list(subreddit.flair.link_templates.user_selectable())
+    for template in templates:
+        if (template.get("flair_text") or "").strip().casefold() == wanted:
+            return template["flair_template_id"]
+    available = ", ".join(t.get("flair_text") or "" for t in templates) or "none"
+    print(f"No flair named '{flair_text}' in r/{subreddit.display_name}. Available: {available}")
+    sys.exit(1)
+
+
+def cmd_setup(args: Optional[argparse.Namespace] = None):
     """Interactive setup: walk user through Reddit app creation and save creds."""
     print("=== Reddit Post Setup ===\n")
     print("1. Go to https://www.reddit.com/prefs/apps")
@@ -64,7 +88,7 @@ def cmd_setup():
     client_id = input("Enter your client_id (the string under 'personal use script'): ").strip()
     client_secret = input("Enter your client_secret (the 'secret' value): ").strip()
     username = input("Enter your Reddit username: ").strip()
-    password = input("Enter your Reddit password: ").strip()
+    password = getpass.getpass("Enter your Reddit password: ")
 
     if not all([client_id, client_secret, username, password]):
         print("All fields are required.")
@@ -93,7 +117,7 @@ def cmd_setup():
     print("Setup complete!")
 
 
-def cmd_status():
+def cmd_status(args: Optional[argparse.Namespace] = None):
     """Check credentials and show account info."""
     config = load_config()
     reddit = get_reddit(config)
@@ -114,11 +138,11 @@ def cmd_text(args: argparse.Namespace):
     config = load_config()
     reddit = get_reddit(config)
 
-    submission = reddit.subreddit(args.subreddit).submit(
+    subreddit = reddit.subreddit(args.subreddit)
+    submission = subreddit.submit(
         title=args.title,
         selftext=args.body,
-        flair_id=None,
-        flair_text=args.flair,
+        flair_id=resolve_flair(subreddit, args.flair),
         nsfw=args.nsfw,
     )
     print(f"Posted to r/{args.subreddit}")
@@ -131,11 +155,11 @@ def cmd_link(args: argparse.Namespace):
     config = load_config()
     reddit = get_reddit(config)
 
-    submission = reddit.subreddit(args.subreddit).submit(
+    subreddit = reddit.subreddit(args.subreddit)
+    submission = subreddit.submit(
         title=args.title,
         url=args.url,
-        flair_id=None,
-        flair_text=args.flair,
+        flair_id=resolve_flair(subreddit, args.flair),
         nsfw=args.nsfw,
     )
     print(f"Posted to r/{args.subreddit}")
